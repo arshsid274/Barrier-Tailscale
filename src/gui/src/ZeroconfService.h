@@ -36,6 +36,8 @@ public:
     ZeroconfService(MainWindow* mainWindow);
     ~ZeroconfService();
 
+    bool publishClientConnectionRequest();
+
 private slots:
     void serverDetected(const QList<ZeroconfRecord>& list);
     void clientDetected(const QList<ZeroconfRecord>& list);

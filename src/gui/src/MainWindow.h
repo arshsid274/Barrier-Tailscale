@@ -27,6 +27,7 @@
 #include <QSettings>
 #include <QProcess>
 #include <QThread>
+#include <QTcpSocket>
 
 #include "ui_MainWindowBase.h"
 
@@ -109,6 +110,7 @@ class MainWindow : public QMainWindow, public Ui::MainWindowBase
         void autoAddScreen(const QString name);
         void updateZeroconfService();
         void serverDetected(const QString name);
+        void clientConnectionRequested(const QString name);
 
 public slots:
         void appendLogRaw(const QString& text);
@@ -205,7 +207,18 @@ private slots:
     void on_m_pCheckBoxAutoConfig_toggled(bool checked);
     void on_m_pComboServerList_currentIndexChanged(QString );
     void on_m_pButtonReload_clicked();
+    void on_m_pButtonConnectTailscale_clicked();
+    void on_m_pButtonDetectTailscaleAddress_clicked();
+    void on_m_pButtonDiscoverLan_clicked();
+    void on_m_pButtonRequestConnection_clicked();
+    void tailscaleProbeConnected();
+    void tailscaleProbeError(QAbstractSocket::SocketError error);
     void installBonjour();
+
+private:
+    QTcpSocket* m_pTailscaleProbe = nullptr;
+    QString m_TailscaleProbeHost;
+    QStringList m_HandledClientRequests;
 
 };
 

@@ -102,11 +102,19 @@ ZeroconfService::~ZeroconfService()
 void ZeroconfService::serverDetected(const QList<ZeroconfRecord>& list)
 {
     for (ZeroconfRecord record : list) {
-        registerService(false);
         m_pMainWindow->appendLogInfo(tr("zeroconf server detected: %1").arg(
             record.serviceName));
         m_pMainWindow->serverDetected(record.serviceName);
     }
+}
+
+bool ZeroconfService::publishClientConnectionRequest()
+{
+    if (m_pMainWindow->barrier_type() != BarrierType::Client) {
+        return false;
+    }
+
+    return registerService(false);
 }
 
 void ZeroconfService::clientDetected(const QList<ZeroconfRecord>& list)
@@ -114,7 +122,7 @@ void ZeroconfService::clientDetected(const QList<ZeroconfRecord>& list)
     for (ZeroconfRecord record : list) {
         m_pMainWindow->appendLogInfo(tr("zeroconf client detected: %1").arg(
             record.serviceName));
-        m_pMainWindow->autoAddScreen(record.serviceName);
+        m_pMainWindow->clientConnectionRequested(record.serviceName);
     }
 }
 

@@ -46,6 +46,7 @@
 #include <QFileDialog>
 #include <QDesktopServices>
 #include <QDesktopWidget>
+#include <QSignalBlocker>
 
 #if defined(Q_OS_MAC)
 #include <ApplicationServices/ApplicationServices.h>
@@ -70,6 +71,18 @@ static const QString barrierConfigFilter(QObject::tr("Barrier Configurations (*.
 #endif
 static const QString barrierConfigOpenFilter(barrierConfigFilter + ";;" + allFilesFilter);
 static const QString barrierConfigSaveFilter(barrierConfigFilter);
+static const QString defaultTailscaleServer("mohammads-macbook-air-1.tail00500.ts.net");
+
+static bool isTailscaleEndpoint(const QString& endpoint)
+{
+    QHostAddress address;
+    if (address.setAddress(endpoint)) {
+        const quint32 ipv4 = address.toIPv4Address();
+        return (ipv4 & 0xffc00000u) == 0x64400000u;
+    }
+
+    return endpoint.endsWith(".ts.net", Qt::CaseInsensitive);
+}
 
 static const char* barrierIconFiles[] =
 {
@@ -158,6 +171,8 @@ MainWindow::MainWindow(QSettings& settings, AppConfig& appConfig) :
     m_SuppressAutoConfigWarning = false;
 
     m_pComboServerList->hide();
+    m_pButtonDiscoverLan->setEnabled(m_pGroupClient->isChecked());
+    m_pButtonRequestConnection->setEnabled(false);
     m_pLabelPadlock->hide();
     frame_fingerprint_details->hide();
 
@@ -291,10 +306,27 @@ void MainWindow::loadSettings()
     m_pRadioExternalConfig->setChecked(settings().value("useExternalConfig", false).toBool());
     m_pRadioInternalConfig->setChecked(settings().value("useInternalConfig", true).toBool());
 
-    m_pGroupServer->setChecked(settings().value("groupServerChecked", false).toBool());
+    const bool serverChecked = settings().value("groupServerChecked", false).toBool();
     m_pLineEditConfigFile->setText(settings().value("configFile", QDir::homePath() + "/" + barrierConfigName).toString());
-    m_pGroupClient->setChecked(settings().value("groupClientChecked", true).toBool());
+    const bool clientChecked = settings().value("groupClientChecked", true).toBool();
+    // Restore one role atomically. Loading the two checkable group boxes in
+    // sequence can otherwise fire the peer's toggled handler and reverse the
+    // persisted selection.
+    const bool useServer = serverChecked && !clientChecked;
+    {
+        const QSignalBlocker serverSignals(m_pGroupServer);
+        const QSignalBlocker clientSignals(m_pGroupClient);
+        m_pGroupServer->setChecked(useServer);
+        m_pGroupClient->setChecked(!useServer);
+    }
+    if (useServer) {
+        on_m_pGroupServer_toggled(true);
+    } else {
+        on_m_pGroupClient_toggled(true);
+    }
     m_pLineEditHostname->setText(settings().value("serverHostname").toString());
+    m_pLineEditTailscaleServer->setText(settings().value(
+        "tailscaleServerHostname", defaultTailscaleServer).toString());
 }
 
 void MainWindow::initConnections()
@@ -305,6 +337,8 @@ void MainWindow::initConnections()
     connect(m_pActionStopBarrier, SIGNAL(triggered()), this, SLOT(stopBarrier()));
     connect(m_pActionShowLog, SIGNAL(triggered()), this, SLOT(showLogWindow()));
     connect(m_pActionQuit, SIGNAL(triggered()), qApp, SLOT(quit()));
+    // setupUi() connects the on_<object>_<signal> slots automatically.
+    // Connecting them again runs two probes/restarts for a single click.
 }
 
 void MainWindow::saveSettings()
@@ -316,6 +350,7 @@ void MainWindow::saveSettings()
     settings().setValue("useInternalConfig", m_pRadioInternalConfig->isChecked());
     settings().setValue("groupClientChecked", m_pGroupClient->isChecked());
     settings().setValue("serverHostname", m_pLineEditHostname->text());
+    settings().setValue("tailscaleServerHostname", m_pLineEditTailscaleServer->text());
 
     settings().sync();
 }
@@ -995,13 +1030,12 @@ void MainWindow::updateZeroconfService()
 void MainWindow::serverDetected(const QString name)
 {
     if (m_pComboServerList->findText(name) == -1) {
-        // Note: the first added item triggers startBarrier
         m_pComboServerList->addItem(name);
     }
 
-    if (m_pComboServerList->count() > 1) {
-        m_pComboServerList->show();
-    }
+    m_pComboServerList->show();
+    m_pButtonRequestConnection->setEnabled(m_pGroupClient->isChecked());
+    setStatus(tr("Nearby Barrier server found. Select it and request a connection."));
 }
 
 void MainWindow::updateSSLFingerprint()
@@ -1059,7 +1093,12 @@ void MainWindow::updateSSLFingerprint()
 
 void MainWindow::on_m_pGroupClient_toggled(bool on)
 {
+    const QSignalBlocker serverSignals(m_pGroupServer);
     m_pGroupServer->setChecked(!on);
+    m_pLineEditTailscaleServer->setEnabled(on);
+    m_pButtonConnectTailscale->setEnabled(on);
+    m_pButtonDiscoverLan->setEnabled(on);
+    m_pButtonRequestConnection->setEnabled(on && m_pComboServerList->count() > 0);
     if (on) {
         updateZeroconfService();
     }
@@ -1067,6 +1106,7 @@ void MainWindow::on_m_pGroupClient_toggled(bool on)
 
 void MainWindow::on_m_pGroupServer_toggled(bool on)
 {
+    const QSignalBlocker clientSignals(m_pGroupClient);
     m_pGroupClient->setChecked(!on);
     if (on) {
         updateZeroconfService();
@@ -1136,6 +1176,32 @@ void MainWindow::autoAddScreen(const QString name)
     }
 }
 
+void MainWindow::clientConnectionRequested(const QString name)
+{
+    if (m_HandledClientRequests.contains(name)) {
+        return;
+    }
+    m_HandledClientRequests.append(name);
+
+    const QMessageBox::StandardButton answer = QMessageBox::question(this,
+        tr("Barrier connection request"),
+        tr("%1 wants to connect to this computer and use its mouse and keyboard. Allow this device?")
+            .arg(name),
+        QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+    if (answer != QMessageBox::Yes) {
+        appendLogInfo(tr("Connection request declined: %1").arg(name));
+        return;
+    }
+
+    appendLogInfo(tr("Connection request accepted: %1").arg(name));
+    if (m_ServerConfig.ignoreAutoConfigClient()) {
+        showConfigureServer(tr("Add the approved client screen (%1) to the server layout.").arg(name));
+        return;
+    }
+
+    autoAddScreen(name);
+}
+
 void MainWindow::showConfigureServer(const QString& message)
 {
     ServerConfigDialog dlg(this, serverConfig(), appConfig().screenName());
@@ -1151,6 +1217,151 @@ void MainWindow::on_m_pButtonConfigureServer_clicked()
 void MainWindow::on_m_pButtonReload_clicked()
 {
     restartBarrier();
+}
+
+void MainWindow::on_m_pButtonConnectTailscale_clicked()
+{
+    const QString endpoint = m_pLineEditTailscaleServer->text().trimmed();
+    if (!isTailscaleEndpoint(endpoint)) {
+        QMessageBox::warning(this, tr("Tailscale server required"),
+            tr("Enter the server's MagicDNS name (ending in .ts.net) or its "
+               "100.x Tailscale IP address."));
+        return;
+    }
+
+    if (m_pTailscaleProbe != nullptr) {
+        QTcpSocket* previousProbe = m_pTailscaleProbe;
+        previousProbe->disconnect(this);
+        previousProbe->abort();
+        previousProbe->deleteLater();
+        m_pTailscaleProbe = nullptr;
+    }
+
+    m_TailscaleProbeHost = endpoint;
+    m_pTailscaleProbe = new QTcpSocket(this);
+    connect(m_pTailscaleProbe, SIGNAL(connected()),
+            this, SLOT(tailscaleProbeConnected()));
+    connect(m_pTailscaleProbe,
+            SIGNAL(error(QAbstractSocket::SocketError)),
+            this, SLOT(tailscaleProbeError(QAbstractSocket::SocketError)));
+
+    m_pButtonConnectTailscale->setEnabled(false);
+    setStatus(tr("Checking Tailscale server…"));
+    m_pTailscaleProbe->connectToHost(endpoint, appConfig().port());
+
+    QTcpSocket* probe = m_pTailscaleProbe;
+    QTimer::singleShot(5000, this, [this, probe]() {
+        if (m_pTailscaleProbe != probe) {
+            return;
+        }
+
+        probe->abort();
+        if (m_pTailscaleProbe != probe) {
+            return;
+        }
+
+        probe->deleteLater();
+        m_pTailscaleProbe = nullptr;
+        m_pButtonConnectTailscale->setEnabled(true);
+        setStatus(tr("Tailscale server is unavailable."));
+        QMessageBox::warning(this, tr("Cannot reach Tailscale server"),
+            tr("Barrier could not reach %1 on port %2 within five seconds. "
+               "Check that Tailscale is connected on both devices and that "
+               "Barrier is running on the server.")
+                .arg(m_TailscaleProbeHost)
+                .arg(appConfig().port()));
+    });
+}
+
+void MainWindow::on_m_pButtonDetectTailscaleAddress_clicked()
+{
+    QProcess tailscale;
+    QString tailscaleProgram = QStandardPaths::findExecutable("tailscale");
+#if defined(Q_OS_WIN)
+    if (tailscaleProgram.isEmpty()) {
+        const QStringList candidates = {
+            QDir::toNativeSeparators(qgetenv("ProgramFiles") + "\\Tailscale\\tailscale.exe"),
+            QDir::toNativeSeparators(qgetenv("ProgramFiles(x86)") + "\\Tailscale\\tailscale.exe"),
+            QDir::toNativeSeparators(qgetenv("LOCALAPPDATA") + "\\Tailscale\\tailscale.exe")
+        };
+        for (const QString& candidate : candidates) {
+            if (QFileInfo::exists(candidate)) {
+                tailscaleProgram = candidate;
+                break;
+            }
+        }
+    }
+#endif
+    if (tailscaleProgram.isEmpty()) {
+        QMessageBox::warning(this, tr("Tailscale not found"),
+            tr("Could not find the Tailscale command line tool. Make sure "
+               "Tailscale is installed and connected."));
+        return;
+    }
+
+    tailscale.start(tailscaleProgram, QStringList() << "ip" << "-4");
+    if (!tailscale.waitForStarted(1500) || !tailscale.waitForFinished(3000) ||
+        tailscale.exitStatus() != QProcess::NormalExit || tailscale.exitCode() != 0) {
+        QMessageBox::warning(this, tr("Tailscale not available"),
+            tr("Could not get this computer's Tailscale address. Make sure Tailscale "
+               "is installed, signed in, and connected, then try again."));
+        return;
+    }
+
+    const QStringList addresses = QString::fromUtf8(tailscale.readAllStandardOutput())
+        .split(QRegExp("\\s+"), QString::SkipEmptyParts);
+    QHostAddress detectedAddress;
+    if (addresses.isEmpty() || !detectedAddress.setAddress(addresses.first()) ||
+        (detectedAddress.toIPv4Address() & 0xffc00000u) != 0x64400000u) {
+        QMessageBox::warning(this, tr("Tailscale address unavailable"),
+            tr("Tailscale did not return a valid Tailscale IPv4 address."));
+        return;
+    }
+
+    m_pLineEditTailscaleServerAddress->setText(addresses.first());
+    QApplication::clipboard()->setText(addresses.first());
+    setStatus(tr("Tailscale address copied. Enter it as the server on your client."));
+}
+
+void MainWindow::tailscaleProbeConnected()
+{
+    if (m_pTailscaleProbe == nullptr) {
+        return;
+    }
+
+    m_pTailscaleProbe->disconnectFromHost();
+    m_pTailscaleProbe->deleteLater();
+    m_pTailscaleProbe = nullptr;
+    m_pButtonConnectTailscale->setEnabled(true);
+
+    // MagicDNS is resolvable only through Tailscale, so use a fixed server
+    // rather than Bonjour's LAN-only discovery service.
+    m_pCheckBoxAutoConfig->setChecked(false);
+    m_pLineEditHostname->setText(m_TailscaleProbeHost);
+    saveSettings();
+
+    setStatus(tr("Connecting to %1 over Tailscale…").arg(m_TailscaleProbeHost));
+    restartBarrier();
+}
+
+void MainWindow::tailscaleProbeError(QAbstractSocket::SocketError)
+{
+    if (m_pTailscaleProbe == nullptr) {
+        return;
+    }
+
+    const QString detail = m_pTailscaleProbe->errorString();
+    m_pTailscaleProbe->deleteLater();
+    m_pTailscaleProbe = nullptr;
+    m_pButtonConnectTailscale->setEnabled(true);
+
+    setStatus(tr("Tailscale server is unavailable."));
+    QMessageBox::warning(this, tr("Cannot reach Tailscale server"),
+        tr("Barrier could not reach %1 on port %2. Check that Tailscale is "
+           "connected on both devices and that Barrier is running on the server.\n\n%3")
+            .arg(m_TailscaleProbeHost)
+            .arg(appConfig().port())
+            .arg(detail));
 }
 
 #if defined(Q_OS_WIN)
@@ -1319,9 +1530,66 @@ void MainWindow::promptAutoConfig()
 
 void MainWindow::on_m_pComboServerList_currentIndexChanged(QString )
 {
-    if (m_pComboServerList->count() != 0) {
-        restartBarrier();
+    m_pButtonRequestConnection->setEnabled(
+        m_pGroupClient->isChecked() && m_pComboServerList->currentIndex() >= 0);
+}
+
+void MainWindow::on_m_pButtonDiscoverLan_clicked()
+{
+    if (!m_pGroupClient->isChecked()) {
+        return;
     }
+
+    const bool wasAutoConfig = m_pCheckBoxAutoConfig->isChecked();
+    if (!wasAutoConfig) {
+        m_pCheckBoxAutoConfig->setChecked(true);
+    }
+
+    if (!isBonjourRunning()) {
+        setStatus(tr("Local network discovery needs Bonjour. Install it, then try again."));
+        return;
+    }
+
+    if (wasAutoConfig) {
+        updateZeroconfService();
+    }
+    m_pComboServerList->show();
+    setStatus(m_pComboServerList->count() == 0
+        ? tr("Searching for Barrier servers on this Wi-Fi network…")
+        : tr("Select a nearby Barrier server and request a connection."));
+}
+
+void MainWindow::on_m_pButtonRequestConnection_clicked()
+{
+    const QString server = m_pComboServerList->currentText().trimmed();
+    if (!m_pGroupClient->isChecked() || server.isEmpty()) {
+        QMessageBox::information(this, tr("No nearby server selected"),
+            tr("Discover devices on this Wi-Fi network and select a Barrier server first."));
+        return;
+    }
+
+    const QMessageBox::StandardButton answer = QMessageBox::question(this,
+        tr("Request connection"),
+        tr("Send a connection request to %1? The other computer will ask its user to approve it.")
+            .arg(server),
+        QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+    if (answer != QMessageBox::Yes) {
+        return;
+    }
+
+    if (!m_pCheckBoxAutoConfig->isChecked() || m_pZeroconfService == nullptr ||
+        !m_pZeroconfService->publishClientConnectionRequest()) {
+        QMessageBox::warning(this, tr("Discovery unavailable"),
+            tr("Barrier could not announce this connection request. Check that Bonjour is running."));
+        return;
+    }
+
+    // Keep the last discovered LAN address as a startup fallback. Discovery
+    // may finish after Barrier's normal login-time auto-start has run.
+    m_pLineEditHostname->setText(server);
+    saveSettings();
+    setStatus(tr("Requesting a connection to %1…").arg(server));
+    restartBarrier();
 }
 
 void MainWindow::on_m_pCheckBoxAutoConfig_toggled(bool checked)
@@ -1350,6 +1618,7 @@ void MainWindow::on_m_pCheckBoxAutoConfig_toggled(bool checked)
     if (!checked) {
         m_pComboServerList->clear();
         m_pComboServerList->hide();
+        m_pButtonRequestConnection->setEnabled(false);
     }
 }
 

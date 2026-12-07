@@ -56,6 +56,37 @@
         </layout>
        </item>
        <item>
+        <layout class="QHBoxLayout" name="m_pLayoutTailscaleServerInfo">
+         <item>
+          <widget class="QLabel" name="m_pLabelTailscaleServerAddress">
+           <property name="text">
+            <string>Tailscale address:</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QLineEdit" name="m_pLineEditTailscaleServerAddress">
+           <property name="readOnly">
+            <bool>true</bool>
+           </property>
+           <property name="placeholderText">
+            <string>Click to detect this Mac's Tailscale address</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="m_pButtonDetectTailscaleAddress">
+           <property name="toolTip">
+            <string>Show this Mac's Tailscale address for the client to enter.</string>
+           </property>
+           <property name="text">
+            <string>Show Tailscale address</string>
+           </property>
+          </widget>
+         </item>
+        </layout>
+       </item>
+       <item>
         <widget class="QRadioButton" name="m_pRadioInternalConfig">
          <property name="text">
           <string>Configure interactively:</string>
@@ -179,13 +210,44 @@
         <widget class="QLineEdit" name="m_pLineEditHostname"/>
        </item>
        <item row="3" column="0">
+        <widget class="QLabel" name="m_pLabelTailscaleServer">
+         <property name="text">
+          <string>Tailscale server:</string>
+         </property>
+         <property name="buddy">
+          <cstring>m_pLineEditTailscaleServer</cstring>
+         </property>
+        </widget>
+       </item>
+       <item row="3" column="1">
+        <layout class="QHBoxLayout" name="m_pLayoutTailscale">
+         <item>
+          <widget class="QLineEdit" name="m_pLineEditTailscaleServer">
+           <property name="placeholderText">
+            <string>server.tailnet.ts.net</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="m_pButtonConnectTailscale">
+           <property name="toolTip">
+            <string>Verify the Tailscale server, save it as the Barrier server, and connect.</string>
+           </property>
+           <property name="text">
+            <string>Connect via Tailscale</string>
+           </property>
+          </widget>
+         </item>
+        </layout>
+       </item>
+       <item row="4" column="0">
         <widget class="QCheckBox" name="m_pCheckBoxAutoConfig">
          <property name="text">
           <string>Auto config</string>
          </property>
         </widget>
        </item>
-       <item row="3" column="1">
+       <item row="4" column="1">
         <widget class="QComboBox" name="m_pComboServerList">
          <property name="sizePolicy">
           <sizepolicy hsizetype="Maximum" vsizetype="Preferred">
@@ -200,6 +262,40 @@
           </size>
          </property>
         </widget>
+       </item>
+       <item row="5" column="0" colspan="2">
+        <layout class="QHBoxLayout" name="m_pLayoutLanDiscovery">
+         <item>
+          <widget class="QPushButton" name="m_pButtonDiscoverLan">
+           <property name="text">
+            <string>Discover devices</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="m_pButtonRequestConnection">
+           <property name="enabled">
+            <bool>false</bool>
+           </property>
+           <property name="text">
+            <string>Request connection</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <spacer>
+           <property name="orientation">
+            <enum>Qt::Horizontal</enum>
+           </property>
+           <property name="sizeHint" stdset="0">
+            <size>
+             <width>40</width>
+             <height>20</height>
+            </size>
+           </property>
+          </spacer>
+         </item>
+        </layout>
        </item>
       </layout>
      </widget>

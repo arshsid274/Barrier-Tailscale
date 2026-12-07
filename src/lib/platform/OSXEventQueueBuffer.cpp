@@ -20,6 +20,8 @@
 
 #include "base/Event.h"
 #include "base/IEventQueue.h"
+#include <algorithm>
+#include <chrono>
 
 //
 // EventQueueTimer
@@ -56,8 +58,13 @@ OSXEventQueueBuffer::init()
 void
 OSXEventQueueBuffer::waitForEvent(double timeout)
 {
-    EventRef event;
-    ReceiveNextEvent(0, NULL, timeout, false, &event);
+    // Deliver input directly between threads. New macOS SDKs can defer
+    // Carbon user events, causing mouse motion to arrive in bursts.
+    // Retain a short poll for legacy Carbon hotkey/system events.
+    std::unique_lock<std::mutex> lock(m_mutex);
+    const double interval = timeout < 0 ? 0.01 : std::min(timeout, 0.01);
+    m_ready.wait_for(lock, std::chrono::duration<double>(interval),
+                     [this] { return !m_pending.empty(); });
 }
 
 IEventQueueBuffer::Type
@@ -67,6 +74,15 @@ OSXEventQueueBuffer::getEvent(Event& event, UInt32& dataID)
     if (m_event != NULL) {
         ReleaseEvent(m_event);
         m_event = NULL;
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (!m_pending.empty()) {
+            dataID = m_pending.front();
+            m_pending.pop();
+            return kUser;
+        }
     }
 
     // get the next event
@@ -98,33 +114,23 @@ OSXEventQueueBuffer::getEvent(Event& event, UInt32& dataID)
 bool
 OSXEventQueueBuffer::addEvent(UInt32 dataID)
 {
-    EventRef event;
-    OSStatus error = CreateEvent(
-                            kCFAllocatorDefault,
-                            'Syne',
-                            dataID,
-                            0,
-                            kEventAttributeNone,
-                            &event);
-
-    if (error == noErr) {
-
-        assert(m_carbonEventQueue != NULL);
-
-        error = PostEventToQueue(
-            m_carbonEventQueue,
-            event,
-            kEventPriorityStandard);
-
-        ReleaseEvent(event);
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_pending.push(dataID);
     }
-
-    return (error == noErr);
+    m_ready.notify_one();
+    return true;
 }
 
 bool
 OSXEventQueueBuffer::isEmpty() const
 {
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (!m_pending.empty()) {
+            return false;
+        }
+    }
     EventRef event;
     OSStatus status = ReceiveNextEvent(0, NULL, 0.0, false, &event);
     return (status == eventLoopTimedOutErr);

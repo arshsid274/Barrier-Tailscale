@@ -21,6 +21,9 @@
 #include "base/IEventQueueBuffer.h"
 
 #include <Carbon/Carbon.h>
+#include <condition_variable>
+#include <mutex>
+#include <queue>
 
 class IEventQueue;
 
@@ -44,4 +47,7 @@ private:
     EventRef            m_event;
     IEventQueue*        m_eventQueue;
     EventQueueRef        m_carbonEventQueue;
+    mutable std::mutex  m_mutex;
+    std::condition_variable m_ready;
+    std::queue<UInt32>  m_pending;
 };
